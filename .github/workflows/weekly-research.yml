@@ -22,8 +22,6 @@ jobs:
           python-version: "3.12"
       - name: Generate the weekly research
         run: python scripts/generate_research.py
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs

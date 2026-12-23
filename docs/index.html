@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Weekly AI-assisted research watchlist for penny stocks and cryptocurrencies.">
+  <meta name="description" content="Weekly rule-based research watchlist for penny stocks and cryptocurrencies.">
   <title>Weekly Market Research</title>
   <style>
     :root { color-scheme: dark; --bg: #0b1220; --panel: #121d30; --line: #27364d; --text: #e7eef9; --muted: #9eacc1; --accent: #73d5b1; --warn: #ffd58a; }
@@ -32,7 +32,7 @@
   <header>
     <p class="badge">UPDATED WEEKLY · MONDAYS 7 P.M. EST</p>
     <h1>Market Research Watchlist</h1>
-    <p class="muted">AI-ranked candidates selected from public market data. These are research leads, not personalized trade instructions.</p>
+    <p class="muted">Rule-based candidates selected from public market data. These are research leads, not personalized trade instructions.</p>
     <p id="updated" class="meta">Loading the latest published report…</p>
     <div class="notice"><strong>High risk:</strong> Penny stocks and crypto can lose most or all of their value. This educational research is not financial advice, a guarantee, or a recommendation tailored to you. Verify all data and consider your own circumstances and a licensed adviser.</div>
   </header>
@@ -48,8 +48,8 @@
     </section>
   </main>
   <footer>
-    <p>Stock data: <a href="https://www.nasdaq.com/market-activity/stocks">Nasdaq</a>. Crypto data: <a href="https://www.coingecko.com/">CoinGecko</a>. AI-generated rationales may be incomplete or wrong; sources link to the underlying market-data pages.</p>
-    <p>The screener uses price and liquidity filters. It does not evaluate your financial situation, and data may be delayed or temporarily unavailable.</p>
+    <p>Stock data: <a href="https://www.nasdaq.com/market-activity/stocks">Nasdaq</a>. Crypto data: <a href="https://www.coingecko.com/">CoinGecko</a>. Rule-based rationales use reported metrics only; sources link to the underlying market-data pages.</p>
+    <p>The screen does not evaluate your financial situation, and data may be delayed or temporarily unavailable. Missing stock volume is not estimated and cannot be used to assess liquidity.</p>
   </footer>
   <script>
     const formatUsd = value => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value < 1 ? 6 : 2 }).format(value);

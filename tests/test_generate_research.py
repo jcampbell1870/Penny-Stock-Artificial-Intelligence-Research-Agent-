@@ -146,5 +146,42 @@ class CryptoCandidateTests(unittest.TestCase):
         self.assertTrue(all(item["volume_24h_usd"] == 10_000 for item in candidates))
 
 
+class RuleBasedRankingTests(unittest.TestCase):
+    def test_returns_exactly_ten_in_metric_order_without_an_external_model(self):
+        stocks = [
+            {
+                "ticker": f"STK{i}",
+                "price_usd": 1,
+                "market_cap_usd": 1_000 - i,
+                "volume_shares": None,
+                "approx_dollar_volume": None,
+            }
+            for i in range(12)
+        ]
+        crypto = [
+            {
+                "id": f"coin-{i}",
+                "name": f"Coin {i}",
+                "market_cap_usd": 2_000 - i,
+                "volume_24h_usd": 500_000 - i,
+            }
+            for i in range(12)
+        ]
+
+        result = research.build_rule_based_rankings(stocks, crypto)
+
+        self.assertEqual(len(result["penny_stocks"]), 10)
+        self.assertEqual(len(result["cryptocurrencies"]), 10)
+        self.assertEqual(result["penny_stocks"][0]["ticker"], "STK0")
+        self.assertEqual(result["cryptocurrencies"][0]["id"], "coin-0")
+        self.assertIn("rule-based screen", result["penny_stocks"][0]["thesis"])
+        self.assertTrue(
+            all(
+                any("Trading volume is not available" in risk for risk in item["risks"])
+                for item in result["penny_stocks"]
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
