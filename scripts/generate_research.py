@@ -83,6 +83,8 @@ def stock_rows(payload, exchange):
 
 def get_stock_candidates():
     candidates = {}
+    diagnostics = {"rows": 0, "rows_with_price": 0, "rows_with_positive_volume": 0, "rows_priced_at_or_below_5": 0}
+    row_fields = set()
     for exchange in ("nasdaq", "nyse", "amex"):
         url = f"{NASDAQ_URL}?tableonly=true&limit=5000&exchange={exchange}"
         payload = fetch_json(
@@ -97,9 +99,17 @@ def get_stock_candidates():
         for row in rows:
             if not isinstance(row, dict):
                 continue
+            diagnostics["rows"] += 1
+            row_fields.update(row)
             symbol = (row.get("symbol") or "").strip().upper()
             price = number(row.get("lastsale"))
             volume = number(row.get("volume"))
+            if price is not None and price > 0:
+                diagnostics["rows_with_price"] += 1
+            if volume is not None and volume > 0:
+                diagnostics["rows_with_positive_volume"] += 1
+            if price is not None and 0 < price <= 5:
+                diagnostics["rows_priced_at_or_below_5"] += 1
             if not symbol or price is None or volume is None or volume <= 0:
                 continue
             if not 0 < price <= 5:
@@ -127,7 +137,11 @@ def get_stock_candidates():
     )
     if len(ranked) < 10:
         raise RuntimeError(
-            f"Only {len(ranked)} penny stocks priced at $5 or less had reported positive volume; need at least 10"
+            f"Only {len(ranked)} penny stocks priced at $5 or less had reported positive volume; need at least 10 "
+            f"(Nasdaq rows={diagnostics['rows']}, priced={diagnostics['rows_with_price']}, "
+            f"positive_volume={diagnostics['rows_with_positive_volume']}, "
+            f"price_at_or_below_5={diagnostics['rows_priced_at_or_below_5']}, "
+            f"fields={','.join(sorted(row_fields))})"
         )
     return ranked[:100]
 
