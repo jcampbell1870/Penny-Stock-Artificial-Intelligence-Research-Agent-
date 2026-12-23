@@ -26,6 +26,9 @@ EXCLUDED_CRYPTO_SYMBOLS = {
     "usdt", "usdc", "usde", "dai", "fdusd", "usdd", "tusd", "usdp",
     "busd", "frax", "pyusd", "usds", "susd", "ust", "ustc",
 }
+LOW_STOCK_SHARE_VOLUME = 50_000
+LOW_STOCK_DOLLAR_VOLUME = 250_000
+LOW_CRYPTO_DOLLAR_VOLUME = 2_000_000
 
 
 def fetch_json(url, headers=None):
@@ -65,6 +68,19 @@ def number(value):
         return None
 
 
+def stock_rows(payload, exchange):
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        raise RuntimeError(f"Unexpected Nasdaq response for {exchange}")
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        table = data.get("table")
+        rows = table.get("rows") if isinstance(table, dict) else None
+    if not isinstance(rows, list):
+        raise RuntimeError(f"Unexpected Nasdaq response for {exchange}")
+    return rows
+
+
 def get_stock_candidates():
     candidates = {}
     for exchange in ("nasdaq", "nyse", "amex"):
@@ -77,16 +93,16 @@ def get_stock_candidates():
                 "Referer": "https://www.nasdaq.com/",
             },
         )
-        rows = (payload.get("data") or {}).get("rows")
-        if not isinstance(rows, list):
-            raise RuntimeError(f"Unexpected Nasdaq response for {exchange}")
+        rows = stock_rows(payload, exchange)
         for row in rows:
+            if not isinstance(row, dict):
+                continue
             symbol = (row.get("symbol") or "").strip().upper()
             price = number(row.get("lastsale"))
             volume = number(row.get("volume"))
-            if not symbol or price is None or volume is None:
+            if not symbol or price is None or volume is None or volume <= 0:
                 continue
-            if not 0 < price <= 5 or volume < 50_000 or price * volume < 250_000:
+            if not 0 < price <= 5:
                 continue
             ticker = re.sub(r"[^A-Z0-9.-]", "", symbol)
             if not ticker:
@@ -110,7 +126,9 @@ def get_stock_candidates():
         reverse=True,
     )
     if len(ranked) < 10:
-        raise RuntimeError(f"Only {len(ranked)} penny stocks passed the liquidity screen; need at least 10")
+        raise RuntimeError(
+            f"Only {len(ranked)} penny stocks priced at $5 or less had reported positive volume; need at least 10"
+        )
     return ranked[:100]
 
 
@@ -129,7 +147,15 @@ def get_crypto_candidates():
         price = number(item.get("current_price"))
         market_cap = number(item.get("market_cap"))
         volume = number(item.get("total_volume"))
-        if not item.get("id") or not price or not market_cap or not volume or volume < 2_000_000:
+        if (
+            not item.get("id")
+            or price is None
+            or price <= 0
+            or market_cap is None
+            or market_cap <= 0
+            or volume is None
+            or volume <= 0
+        ):
             continue
         candidates.append(
             {
@@ -147,7 +173,9 @@ def get_crypto_candidates():
         )
     candidates.sort(key=lambda item: item["market_cap_usd"], reverse=True)
     if len(candidates) < 10:
-        raise RuntimeError(f"Only {len(candidates)} cryptocurrencies passed the liquidity screen; need at least 10")
+        raise RuntimeError(
+            f"Only {len(candidates)} cryptocurrencies had reported positive volume; need at least 10"
+        )
     return candidates[:150]
 
 
@@ -161,6 +189,8 @@ Select exactly 10 penny stocks and 10 cryptocurrencies from the supplied data. P
 Rank the strongest research candidates using only supplied facts. Do not invent catalysts, news, financial statements,
 forecasts, valuations, or claims of safety. Do not suggest position sizes, expected returns, or urgency. High volatility,
 weak liquidity, price momentum reversals, concentration, and data limitations must be represented in risks where relevant.
+The penny-stock screen only requires reported positive volume, so clearly flag low observed trading activity and execution
+risk when the supplied volume metrics are low; never imply that a candidate is easy to trade.
 Each thesis must be concise and tied to the supplied metrics. The ranking is a research screen, not individualized advice.
 Return JSON only with keys penny_stocks and cryptocurrencies. Each value is an array of exactly 10 objects.
 Each object must contain ticker (stocks) or id (crypto), thesis (string), and risks (array of 2 to 4 strings).
@@ -220,14 +250,39 @@ def validate_rankings(raw, stocks, crypto):
                 raise RuntimeError(f"AI response has incomplete rationale or risk data for {identifier}")
             if any(not isinstance(risk, str) or not risk.strip() for risk in risks):
                 raise RuntimeError(f"AI response has invalid risk data for {identifier}")
+            risks = [risk.strip() for risk in risks]
+            candidate = candidates[identifier]
+            share_volume = candidate.get("volume_shares")
+            dollar_volume = candidate.get("approx_dollar_volume")
+            crypto_volume = candidate.get("volume_24h_usd")
+            liquidity_risk = None
+            if key == "ticker" and share_volume is not None and dollar_volume is not None and (
+                share_volume < LOW_STOCK_SHARE_VOLUME or dollar_volume < LOW_STOCK_DOLLAR_VOLUME
+            ):
+                liquidity_risk = (
+                    f"Low observed trading activity ({share_volume:,} shares and about "
+                    f"${dollar_volume:,.0f} in daily dollar volume) may make trades "
+                    "harder to execute and increase price impact."
+                )
+            elif key == "id" and crypto_volume is not None and crypto_volume < LOW_CRYPTO_DOLLAR_VOLUME:
+                liquidity_risk = (
+                    f"Low observed 24-hour trading volume (${crypto_volume:,.0f}) may limit "
+                    "liquidity and increase price impact."
+                )
+            if liquidity_risk and not any(
+                "low observed trading activity" in risk.lower()
+                or "low observed 24-hour trading volume" in risk.lower()
+                for risk in risks
+            ):
+                risks = risks[:3] + [liquidity_risk]
             seen.add(identifier)
             results.append(
                 {
-                    **candidates[identifier],
+                    **candidate,
                     "rank": rank,
                     "label": "Buy candidate",
                     "thesis": thesis.strip(),
-                    "risks": [risk.strip() for risk in risks],
+                    "risks": risks,
                 }
             )
         return results

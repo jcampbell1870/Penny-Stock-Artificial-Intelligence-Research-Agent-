@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "generate_research.py"
@@ -45,6 +46,94 @@ class ValidateRankingsTests(unittest.TestCase):
         ]
         with self.assertRaises(RuntimeError):
             research.validate_rankings(self.response, self.stocks, self.crypto)
+
+    def test_adds_observed_low_liquidity_risk_for_relaxed_stock_screen(self):
+        self.stocks[0].update({"volume_shares": 1_000, "approx_dollar_volume": 1_250})
+
+        result = research.validate_rankings(self.response, self.stocks, self.crypto)
+
+        self.assertEqual(len(result["penny_stocks"][0]["risks"]), 3)
+        self.assertIn("Low observed trading activity", result["penny_stocks"][0]["risks"][-1])
+
+    def test_adds_observed_low_liquidity_risk_for_crypto(self):
+        self.crypto[0]["volume_24h_usd"] = 10_000
+
+        result = research.validate_rankings(self.response, self.stocks, self.crypto)
+
+        self.assertIn("Low observed 24-hour trading volume", result["cryptocurrencies"][0]["risks"][-1])
+
+
+class StockCandidateTests(unittest.TestCase):
+    def test_accepts_both_nasdaq_response_shapes_and_positive_volume_below_old_cutoffs(self):
+        rows = [
+            {"symbol": f"STK{i}", "name": f"Stock {i}", "lastsale": "$1.25", "volume": "1,000"}
+            for i in range(10)
+        ]
+        rows.extend(
+            [
+                {"symbol": "ZERO", "lastsale": "$1.00", "volume": "0"},
+                {"symbol": "OVER", "lastsale": "$5.01", "volume": "1,000,000"},
+            ]
+        )
+        payloads = [
+            {"data": {"table": {"rows": rows}}},
+            {"data": {"rows": []}},
+            {"data": {"rows": []}},
+        ]
+
+        with patch.object(research, "fetch_json", side_effect=payloads):
+            candidates = research.get_stock_candidates()
+
+        self.assertEqual(len(candidates), 10)
+        self.assertTrue(all(item["approx_dollar_volume"] == 1_250 for item in candidates))
+
+    def test_fails_if_fewer_than_ten_valid_penny_stocks_are_available(self):
+        payloads = [{"data": {"rows": []}}] * 3
+
+        with patch.object(research, "fetch_json", side_effect=payloads):
+            with self.assertRaisesRegex(RuntimeError, "need at least 10"):
+                research.get_stock_candidates()
+
+
+class CryptoCandidateTests(unittest.TestCase):
+    def test_accepts_ten_coins_with_positive_volume_below_old_cutoff(self):
+        coins = [
+            {
+                "id": f"coin-{i}",
+                "name": f"Coin {i}",
+                "symbol": f"c{i}",
+                "current_price": 1,
+                "market_cap": 1_000_000,
+                "total_volume": 10_000,
+            }
+            for i in range(10)
+        ]
+        coins.extend(
+            [
+                {
+                    "id": "no-volume",
+                    "name": "No Volume",
+                    "symbol": "novol",
+                    "current_price": 1,
+                    "market_cap": 1_000_000,
+                    "total_volume": 0,
+                },
+                {
+                    "id": "usd-coin",
+                    "name": "USD Coin",
+                    "symbol": "usdc",
+                    "current_price": 1,
+                    "market_cap": 1_000_000,
+                    "total_volume": 10_000,
+                },
+            ]
+        )
+
+        with patch.object(research, "fetch_json", return_value=coins):
+            candidates = research.get_crypto_candidates()
+
+        self.assertEqual(len(candidates), 10)
+        self.assertTrue(all(item["volume_24h_usd"] == 10_000 for item in candidates))
 
 
 if __name__ == "__main__":
