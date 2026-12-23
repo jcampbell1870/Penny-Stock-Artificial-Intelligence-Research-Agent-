@@ -12,7 +12,7 @@ The workflow runs at **00:00 UTC every Tuesday**, which is **7:00 p.m. Monday Ea
 
 ## Research method and limitations
 
-- Penny-stock candidates come from the Nasdaq screener for Nasdaq, NYSE, and AMEX listings. The screen requires a price of $5 or less and reported positive volume; it no longer excludes lower-volume stocks when assembling a 10-pick candidate pool. Low observed volume is highlighted as an execution and price-impact risk.
+- Penny-stock candidates come from the Nasdaq screener for Nasdaq, NYSE, and AMEX listings. The screen requires a price of $5 or less and does not filter out candidates when volume is low or omitted by the feed. Missing volume is shown as unavailable and flagged as a liquidity risk; it is never estimated.
 - Cryptocurrency candidates come from CoinGecko's top 250 by market capitalization; stablecoins, wrapped/bridged assets, and assets with zero or missing 24-hour volume are excluded. Low-volume picks get an explicit liquidity risk.
 - OpenAI ranks only the supplied candidates and writes rationales/risks from their supplied market metrics. The workflow rejects invented symbols, duplicate picks, incomplete explanations, and reports without exactly 10 picks per category. It does not retrieve or verify news, filings, or full financial statements. The relaxed volume screens can include highly illiquid assets; the 10 picks are research candidates, not personalized buy advice.
 - Market-data APIs may delay, limit, or change their responses. A failed data or AI request fails the run rather than publishing a fabricated or stale-as-new report; the Pages site retains the last successful report and shows its original timestamp.

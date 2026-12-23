@@ -83,7 +83,12 @@ def stock_rows(payload, exchange):
 
 def get_stock_candidates():
     candidates = {}
-    diagnostics = {"rows": 0, "rows_with_price": 0, "rows_with_positive_volume": 0, "rows_priced_at_or_below_5": 0}
+    diagnostics = {
+        "rows": 0,
+        "rows_with_price": 0,
+        "rows_with_positive_volume": 0,
+        "rows_priced_at_or_below_5": 0,
+    }
     row_fields = set()
     for exchange in ("nasdaq", "nyse", "amex"):
         url = f"{NASDAQ_URL}?tableonly=true&limit=5000&exchange={exchange}"
@@ -110,7 +115,7 @@ def get_stock_candidates():
                 diagnostics["rows_with_positive_volume"] += 1
             if price is not None and 0 < price <= 5:
                 diagnostics["rows_priced_at_or_below_5"] += 1
-            if not symbol or price is None or volume is None or volume <= 0:
+            if not symbol or price is None:
                 continue
             if not 0 < price <= 5:
                 continue
@@ -122,8 +127,8 @@ def get_stock_candidates():
                 "name": (row.get("name") or ticker).strip(),
                 "exchange": exchange.upper(),
                 "price_usd": round(price, 6),
-                "volume_shares": int(volume),
-                "approx_dollar_volume": round(price * volume, 2),
+                "volume_shares": int(volume) if volume is not None and volume >= 0 else None,
+                "approx_dollar_volume": round(price * volume, 2) if volume is not None and volume >= 0 else None,
                 "market_cap_usd": number(row.get("marketCap")),
                 "daily_change_percent": number(row.get("pctchange")),
                 "sector": row.get("sector") or None,
@@ -132,12 +137,12 @@ def get_stock_candidates():
             }
     ranked = sorted(
         candidates.values(),
-        key=lambda item: (item["approx_dollar_volume"], item["market_cap_usd"] or 0),
+        key=lambda item: (item["approx_dollar_volume"] or 0, item["market_cap_usd"] or 0),
         reverse=True,
     )
     if len(ranked) < 10:
         raise RuntimeError(
-            f"Only {len(ranked)} penny stocks priced at $5 or less had reported positive volume; need at least 10 "
+            f"Only {len(ranked)} penny stocks priced at $5 or less were available; need at least 10 "
             f"(Nasdaq rows={diagnostics['rows']}, priced={diagnostics['rows_with_price']}, "
             f"positive_volume={diagnostics['rows_with_positive_volume']}, "
             f"price_at_or_below_5={diagnostics['rows_priced_at_or_below_5']}, "
@@ -203,8 +208,8 @@ Select exactly 10 penny stocks and 10 cryptocurrencies from the supplied data. P
 Rank the strongest research candidates using only supplied facts. Do not invent catalysts, news, financial statements,
 forecasts, valuations, or claims of safety. Do not suggest position sizes, expected returns, or urgency. High volatility,
 weak liquidity, price momentum reversals, concentration, and data limitations must be represented in risks where relevant.
-The penny-stock screen only requires reported positive volume, so clearly flag low observed trading activity and execution
-risk when the supplied volume metrics are low; never imply that a candidate is easy to trade.
+The penny-stock screen does not require volume to be present. Clearly flag low observed trading activity or unavailable
+volume as an execution risk; never imply that a candidate is easy to trade.
 Each thesis must be concise and tied to the supplied metrics. The ranking is a research screen, not individualized advice.
 Return JSON only with keys penny_stocks and cryptocurrencies. Each value is an array of exactly 10 objects.
 Each object must contain ticker (stocks) or id (crypto), thesis (string), and risks (array of 2 to 4 strings).
@@ -278,6 +283,11 @@ def validate_rankings(raw, stocks, crypto):
                     f"${dollar_volume:,.0f} in daily dollar volume) may make trades "
                     "harder to execute and increase price impact."
                 )
+            elif key == "ticker" and (share_volume is None or dollar_volume is None):
+                liquidity_risk = (
+                    "Trading volume is not available from the current Nasdaq response, so liquidity and "
+                    "execution risk cannot be assessed from this report."
+                )
             elif key == "id" and crypto_volume is not None and crypto_volume < LOW_CRYPTO_DOLLAR_VOLUME:
                 liquidity_risk = (
                     f"Low observed 24-hour trading volume (${crypto_volume:,.0f}) may limit "
@@ -286,6 +296,7 @@ def validate_rankings(raw, stocks, crypto):
             if liquidity_risk and not any(
                 "low observed trading activity" in risk.lower()
                 or "low observed 24-hour trading volume" in risk.lower()
+                or "trading volume is not available" in risk.lower()
                 for risk in risks
             ):
                 risks = risks[:3] + [liquidity_risk]

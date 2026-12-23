@@ -55,6 +55,13 @@ class ValidateRankingsTests(unittest.TestCase):
         self.assertEqual(len(result["penny_stocks"][0]["risks"]), 3)
         self.assertIn("Low observed trading activity", result["penny_stocks"][0]["risks"][-1])
 
+    def test_flags_stock_when_volume_is_unavailable(self):
+        self.stocks[0].update({"volume_shares": None, "approx_dollar_volume": None})
+
+        result = research.validate_rankings(self.response, self.stocks, self.crypto)
+
+        self.assertIn("Trading volume is not available", result["penny_stocks"][0]["risks"][-1])
+
     def test_adds_observed_low_liquidity_risk_for_crypto(self):
         self.crypto[0]["volume_24h_usd"] = 10_000
 
@@ -64,13 +71,14 @@ class ValidateRankingsTests(unittest.TestCase):
 
 
 class StockCandidateTests(unittest.TestCase):
-    def test_accepts_both_nasdaq_response_shapes_and_positive_volume_below_old_cutoffs(self):
+    def test_accepts_missing_volume_from_both_nasdaq_response_shapes(self):
         rows = [
-            {"symbol": f"STK{i}", "name": f"Stock {i}", "lastsale": "$1.25", "volume": "1,000"}
-            for i in range(10)
+            {"symbol": f"STK{i}", "name": f"Stock {i}", "lastsale": "$1.25"}
+            for i in range(9)
         ]
         rows.extend(
             [
+                {"symbol": "STK9", "name": "Stock 9", "lastsale": "$1.25", "volume": "1,000"},
                 {"symbol": "ZERO", "lastsale": "$1.00", "volume": "0"},
                 {"symbol": "OVER", "lastsale": "$5.01", "volume": "1,000,000"},
             ]
@@ -84,8 +92,10 @@ class StockCandidateTests(unittest.TestCase):
         with patch.object(research, "fetch_json", side_effect=payloads):
             candidates = research.get_stock_candidates()
 
-        self.assertEqual(len(candidates), 10)
-        self.assertTrue(all(item["approx_dollar_volume"] == 1_250 for item in candidates))
+        self.assertEqual(len(candidates), 11)
+        self.assertEqual(sum(item["volume_shares"] is None for item in candidates), 9)
+        self.assertEqual(sum(item["approx_dollar_volume"] == 1_250 for item in candidates), 1)
+        self.assertEqual(sum(item["volume_shares"] == 0 for item in candidates), 1)
 
     def test_fails_if_fewer_than_ten_valid_penny_stocks_are_available(self):
         payloads = [{"data": {"rows": []}}] * 3
