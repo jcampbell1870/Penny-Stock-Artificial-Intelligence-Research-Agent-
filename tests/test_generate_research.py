@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "generate_research.py"
@@ -45,6 +46,19 @@ class ValidateRankingsTests(unittest.TestCase):
         ]
         with self.assertRaises(RuntimeError):
             research.validate_rankings(self.response, self.stocks, self.crypto)
+
+
+class StockCandidateTests(unittest.TestCase):
+    def test_reads_rows_from_current_nasdaq_table_response(self):
+        rows = [
+            {"symbol": f"STK{i}", "lastsale": "$1.00", "volume": "300,000"}
+            for i in range(10)
+        ]
+        with patch.object(research, "fetch_json", return_value={"data": {"table": {"rows": rows}}}):
+            candidates = research.get_stock_candidates()
+
+        self.assertEqual(len(candidates), 10)
+        self.assertEqual(candidates[0]["ticker"], "STK0")
 
 
 if __name__ == "__main__":

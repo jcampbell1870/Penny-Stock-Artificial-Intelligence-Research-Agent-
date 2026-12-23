@@ -77,7 +77,11 @@ def get_stock_candidates():
                 "Referer": "https://www.nasdaq.com/",
             },
         )
-        rows = (payload.get("data") or {}).get("rows")
+        data = payload.get("data") or {}
+        rows = data.get("rows")
+        if not isinstance(rows, list):
+            table = data.get("table") or {}
+            rows = table.get("rows")
         if not isinstance(rows, list):
             raise RuntimeError(f"Unexpected Nasdaq response for {exchange}")
         for row in rows:
