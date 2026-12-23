@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Weekly AI-assisted research watchlist for penny stocks and cryptocurrencies.">
+  <title>Weekly Market Research</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0b1220; --panel: #121d30; --line: #27364d; --text: #e7eef9; --muted: #9eacc1; --accent: #73d5b1; --warn: #ffd58a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, sans-serif; }
+    header, main, footer { width: min(1120px, calc(100% - 32px)); margin: auto; }
+    header { padding: 48px 0 24px; }
+    h1 { margin: 0 0 8px; font-size: clamp(2rem, 5vw, 3.2rem); letter-spacing: -.04em; }
+    h2 { margin: 34px 0 14px; }
+    p { margin: 8px 0; }
+    .muted, .meta { color: var(--muted); }
+    .notice { margin: 20px 0; padding: 14px 16px; border: 1px solid #6c5630; border-radius: 12px; background: #241e13; color: var(--warn); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+    article { padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+    .top { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+    .rank { color: var(--accent); font-weight: 700; }
+    .badge { color: var(--accent); font-size: .82rem; font-weight: 700; }
+    .metrics { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 12px 0; color: var(--muted); font-size: .9rem; }
+    ul { padding-left: 20px; color: #c5d0df; }
+    a { color: var(--accent); }
+    footer { padding: 36px 0 48px; color: var(--muted); font-size: .9rem; }
+    #status { padding: 20px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="badge">UPDATED WEEKLY · MONDAYS 7 P.M. EST</p>
+    <h1>Market Research Watchlist</h1>
+    <p class="muted">AI-ranked candidates selected from public market data. These are research leads, not personalized trade instructions.</p>
+    <p id="updated" class="meta">Loading the latest published report…</p>
+    <div class="notice"><strong>High risk:</strong> Penny stocks and crypto can lose most or all of their value. This educational research is not financial advice, a guarantee, or a recommendation tailored to you. Verify all data and consider your own circumstances and a licensed adviser.</div>
+  </header>
+  <main>
+    <div id="status" role="status">Loading report…</div>
+    <section aria-labelledby="stocks-heading">
+      <h2 id="stocks-heading">10 Penny-stock candidates</h2>
+      <div id="stocks" class="grid"></div>
+    </section>
+    <section aria-labelledby="crypto-heading">
+      <h2 id="crypto-heading">10 Cryptocurrency candidates</h2>
+      <div id="crypto" class="grid"></div>
+    </section>
+  </main>
+  <footer>
+    <p>Stock data: <a href="https://www.nasdaq.com/market-activity/stocks">Nasdaq</a>. Crypto data: <a href="https://www.coingecko.com/">CoinGecko</a>. AI-generated rationales may be incomplete or wrong; sources link to the underlying market-data pages.</p>
+    <p>The screener uses price and liquidity filters. It does not evaluate your financial situation, and data may be delayed or temporarily unavailable.</p>
+  </footer>
+  <script>
+    const formatUsd = value => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value < 1 ? 6 : 2 }).format(value);
+    const formatPercent = value => value == null ? "—" : `${value >= 0 ? "+" : ""}${Number(value).toFixed(2)}%`;
+    const formatCompact = value => value == null ? "—" : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
+    function addText(parent, tag, text, className) {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      if (className) element.className = className;
+      parent.append(element);
+      return element;
+    }
+    function render(items, target, type) {
+      const container = document.getElementById(target);
+      if (!Array.isArray(items) || items.length !== 10) throw new Error(`The report does not contain 10 ${type}.`);
+      for (const item of items) {
+        const card = document.createElement("article");
+        const top = document.createElement("div");
+        top.className = "top";
+        const title = document.createElement("div");
+        addText(title, "strong", `${item.rank}. ${item.name || item.ticker || item.symbol}`);
+        addText(title, "div", item.ticker || item.symbol, "muted");
+        top.append(title);
+        addText(top, "span", item.label, "badge");
+        card.append(top);
+        const metrics = document.createElement("div");
+        metrics.className = "metrics";
+        addText(metrics, "span", `Price ${formatUsd(item.price_usd)}`);
+        if (item.market_cap_usd != null) addText(metrics, "span", `Market cap ${formatCompact(item.market_cap_usd)}`);
+        if (item.daily_change_percent != null) addText(metrics, "span", `Daily ${formatPercent(item.daily_change_percent)}`);
+        if (item.change_24h_percent != null) addText(metrics, "span", `24h ${formatPercent(item.change_24h_percent)}`);
+        if (item.change_7d_percent != null) addText(metrics, "span", `7d ${formatPercent(item.change_7d_percent)}`);
+        if (item.volume_24h_usd != null) addText(metrics, "span", `24h volume ${formatCompact(item.volume_24h_usd)}`);
+        if (item.approx_dollar_volume != null) addText(metrics, "span", `Approx. daily $ volume ${formatCompact(item.approx_dollar_volume)}`);
+        card.append(metrics);
+        addText(card, "p", item.thesis);
+        addText(card, "strong", "Risks");
+        const risks = document.createElement("ul");
+        for (const risk of item.risks) addText(risks, "li", risk);
+        card.append(risks);
+        const source = document.createElement("a");
+        source.href = item.source_url;
+        source.textContent = `View ${item.source} data`;
+        source.rel = "noopener noreferrer";
+        source.target = "_blank";
+        card.append(source);
+        container.append(card);
+      }
+    }
+    fetch("./recommendations.json", { cache: "no-store" })
+      .then(response => {
+        if (!response.ok) throw new Error("No successful report has been published yet.");
+        return response.json();
+      })
+      .then(report => {
+        render(report.penny_stocks, "stocks", "penny stocks");
+        render(report.cryptocurrencies, "crypto", "cryptocurrencies");
+        const generated = new Date(report.generated_at);
+        const marketData = new Date(report.market_data_as_of);
+        if (Number.isNaN(generated.getTime())) throw new Error("The report timestamp is invalid.");
+        if (Number.isNaN(marketData.getTime())) throw new Error("The market-data timestamp is invalid.");
+        const easternTime = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" });
+        document.getElementById("updated").textContent = `Last generated ${easternTime.format(generated)} Eastern · Market data retrieved ${easternTime.format(marketData)} Eastern`;
+        document.getElementById("status").textContent = "Showing the latest successfully generated report. If the weekly run fails, this report remains available with its original timestamp.";
+      })
+      .catch(error => {
+        document.getElementById("status").textContent = `${error.message} Check the repository Actions run for details.`;
+        document.getElementById("updated").textContent = "Latest report unavailable.";
+      });
+  </script>
+</body>
+</html>
