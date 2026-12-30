@@ -18,7 +18,7 @@ NASDAQ_URL = "https://api.nasdaq.com/api/screener/stocks"
 COINPAPRIKA_TICKERS_URL = "https://api.coinpaprika.com/v1/tickers?quotes=USD&limit=2000"
 NASDAQ_IPO_CALENDAR_URL = "https://api.nasdaq.com/api/ipo/calendar"
 RECENT_ISSUANCE_DAYS = 30
-PENNY_STOCK_TARGET_MULTIPLE = 100
+PENNY_STOCK_TARGET_MULTIPLE = 10
 CRYPTO_TARGET_MULTIPLE = 1000
 EXCLUDED_CRYPTO_SYMBOLS = {
     "usdt", "usdc", "usde", "dai", "fdusd", "usdd", "tusd", "usdp",
@@ -338,7 +338,7 @@ def build_rule_based_rankings(stocks, crypto):
         risks = [
             "Penny-stock prices can be highly volatile and may lose most or all of their value.",
             "This screen does not evaluate news, filings, or full financial statements.",
-            "A 100x target price is an aspirational target multiple, not a forecast or guarantee.",
+            "A 10x target price is an aspirational target multiple, not a forecast or guarantee.",
         ]
         if stock.get("volume_shares") is None or dollar_volume is None:
             risks.append(

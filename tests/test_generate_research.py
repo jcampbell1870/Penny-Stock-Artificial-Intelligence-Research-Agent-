@@ -31,8 +31,8 @@ class ValidateRankingsTests(unittest.TestCase):
         self.assertEqual(len(result["penny_stocks"]), 10)
         self.assertEqual(len(result["cryptocurrencies"]), 10)
         self.assertEqual(result["penny_stocks"][0]["price_usd"], 1.25)
-        self.assertEqual(result["penny_stocks"][0]["target_gain_multiple"], 100)
-        self.assertEqual(result["penny_stocks"][0]["target_price_usd"], 125)
+        self.assertEqual(result["penny_stocks"][0]["target_gain_multiple"], 10)
+        self.assertEqual(result["penny_stocks"][0]["target_price_usd"], 12.5)
         self.assertEqual(result["cryptocurrencies"][0]["target_gain_multiple"], 1000)
         self.assertEqual(result["cryptocurrencies"][0]["label"], "Buy candidate")
 
@@ -120,7 +120,7 @@ class StockCandidateTests(unittest.TestCase):
         self.assertEqual(sum(item["volume_shares"] is None for item in candidates), 9)
         self.assertEqual(sum(item["approx_dollar_volume"] == 1_250 for item in candidates), 1)
         self.assertTrue(all(item["issue_date"] == "2026-12-20" for item in candidates))
-        self.assertTrue(all(item["target_gain_multiple"] == 100 for item in candidates))
+        self.assertTrue(all(item["target_gain_multiple"] == 10 for item in candidates))
 
     def test_returns_empty_list_if_no_recent_penny_stocks_qualify(self):
         payloads = [{"data": {"priced": []}}] * 2 + [{"data": {"rows": []}}] * 3
@@ -237,6 +237,12 @@ class RuleBasedRankingTests(unittest.TestCase):
         self.assertEqual(result["penny_stocks"][0]["ticker"], "STK0")
         self.assertEqual(result["cryptocurrencies"][0]["id"], "coin-0")
         self.assertIn("rule-based screen", result["penny_stocks"][0]["thesis"])
+        self.assertTrue(
+            all(
+                any("10x target price" in risk for risk in item["risks"])
+                for item in result["penny_stocks"]
+            )
+        )
         self.assertTrue(
             all(
                 any("Trading volume is not available" in risk for risk in item["risks"])
