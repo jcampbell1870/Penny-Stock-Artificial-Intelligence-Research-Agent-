@@ -134,21 +134,23 @@ class StockCandidateTests(unittest.TestCase):
 
 
 class CryptoCandidateTests(unittest.TestCase):
-    def test_accepts_ten_coins_with_positive_volume_below_old_cutoff(self):
-        new_coins = []
+    def test_accepts_recent_coins_with_positive_volume(self):
         coins = [
             {
                 "id": f"coin-{i}",
                 "name": f"Coin {i}",
                 "symbol": f"c{i}",
-                "current_price": 1,
-                "market_cap": 1_000_000,
-                "total_volume": 10_000,
+                "first_data_at": "2026-12-20T00:00:00Z",
+                "quotes": {
+                    "USD": {
+                        "price": 1,
+                        "market_cap": 1_000_000,
+                        "volume_24h": 10_000,
+                        "percent_change_24h": 2,
+                        "percent_change_7d": 3,
+                    }
+                },
             }
-            for i in range(10)
-        ]
-        new_coins = [
-            {"id": f"coin-{i}", "symbol": f"c{i}", "name": f"Coin {i}", "activated_at": "2026-12-20T00:00:00Z"}
             for i in range(10)
         ]
         coins.extend(
@@ -157,22 +159,27 @@ class CryptoCandidateTests(unittest.TestCase):
                     "id": "no-volume",
                     "name": "No Volume",
                     "symbol": "novol",
-                    "current_price": 1,
-                    "market_cap": 1_000_000,
-                    "total_volume": 0,
+                    "first_data_at": "2026-12-20T00:00:00Z",
+                    "quotes": {"USD": {"price": 1, "market_cap": 1_000_000, "volume_24h": 0}},
                 },
                 {
                     "id": "usd-coin",
                     "name": "USD Coin",
                     "symbol": "usdc",
-                    "current_price": 1,
-                    "market_cap": 1_000_000,
-                    "total_volume": 10_000,
+                    "first_data_at": "2026-12-20T00:00:00Z",
+                    "quotes": {"USD": {"price": 1, "market_cap": 1_000_000, "volume_24h": 10_000}},
+                },
+                {
+                    "id": "old-coin",
+                    "name": "Old Coin",
+                    "symbol": "old",
+                    "first_data_at": "2026-11-01T00:00:00Z",
+                    "quotes": {"USD": {"price": 1, "market_cap": 1_000_000, "volume_24h": 10_000}},
                 },
             ]
         )
 
-        with patch.object(research, "fetch_json", side_effect=[new_coins, coins]):
+        with patch.object(research, "fetch_json", return_value=coins):
             candidates = research.get_crypto_candidates(
                 research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
             )
@@ -180,13 +187,20 @@ class CryptoCandidateTests(unittest.TestCase):
         self.assertEqual(len(candidates), 10)
         self.assertTrue(all(item["volume_24h_usd"] == 10_000 for item in candidates))
         self.assertTrue(all(item["target_gain_multiple"] == 1000 for item in candidates))
+        self.assertTrue(all(item["source"] == "CoinPaprika" for item in candidates))
 
-    def test_rejects_coin_activated_outside_30_day_window(self):
-        new_coins = [
-            {"id": "old-coin", "symbol": "old", "name": "Old Coin", "activated_at": "2026-11-01T00:00:00Z"}
+    def test_returns_empty_list_if_no_coins_have_recent_first_data_date(self):
+        coins = [
+            {
+                "id": "old-coin",
+                "symbol": "old",
+                "name": "Old Coin",
+                "first_data_at": "2026-11-01T00:00:00Z",
+                "quotes": {"USD": {"price": 1, "market_cap": 1_000_000, "volume_24h": 10_000}},
+            }
         ]
 
-        with patch.object(research, "fetch_json", return_value=new_coins):
+        with patch.object(research, "fetch_json", return_value=coins):
             candidates = research.get_crypto_candidates(
                 research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
             )

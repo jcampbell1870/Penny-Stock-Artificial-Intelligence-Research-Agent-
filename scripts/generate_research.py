@@ -15,12 +15,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "docs" / "recommendations.json"
 NASDAQ_URL = "https://api.nasdaq.com/api/screener/stocks"
-COINGECKO_URL = (
-    "https://api.coingecko.com/api/v3/coins/markets"
-    "?vs_currency=usd&order=market_cap_desc&per_page=250&page=1"
-    "&sparkline=false&price_change_percentage=24h%2C7d"
-)
-COINGECKO_NEW_COINS_URL = "https://api.coingecko.com/api/v3/coins/list/new"
+COINPAPRIKA_TICKERS_URL = "https://api.coinpaprika.com/v1/tickers?quotes=USD&limit=2000"
 NASDAQ_IPO_CALENDAR_URL = "https://api.nasdaq.com/api/ipo/calendar"
 RECENT_ISSUANCE_DAYS = 30
 PENNY_STOCK_TARGET_MULTIPLE = 100
@@ -252,44 +247,25 @@ def get_stock_candidates(market_as_of=None):
 
 def get_crypto_candidates(market_as_of=None):
     market_as_of = market_as_of or datetime.now(timezone.utc)
-    new_payload = fetch_json(COINGECKO_NEW_COINS_URL)
-    if not isinstance(new_payload, list):
-        raise RuntimeError("Unexpected CoinGecko new-coins response")
-
-    recent_ids = []
-    recent_dates = {}
-    for item in new_payload:
-        if not isinstance(item, dict) or not item.get("id"):
-            continue
-        issue_date = parse_issue_date(item.get("activated_at"))
-        if issuance_is_within_window(issue_date, market_as_of):
-            coin_id = item["id"]
-            recent_ids.append(coin_id)
-            recent_dates[coin_id] = issue_date.isoformat()
-    recent_ids = recent_ids[:250]
-    if not recent_ids:
-        return []
-
-    market_url = (
-        "https://api.coingecko.com/api/v3/coins/markets"
-        f"?vs_currency=usd&ids={quote(','.join(recent_ids), safe=',')}"
-        "&order=market_cap_desc&per_page=250&page=1"
-        "&sparkline=false&price_change_percentage=24h%2C7d"
-    )
-    payload = fetch_json(market_url)
+    payload = fetch_json(COINPAPRIKA_TICKERS_URL)
     if not isinstance(payload, list):
-        raise RuntimeError("Unexpected CoinGecko market response")
+        raise RuntimeError("Unexpected CoinPaprika ticker response")
     candidates = []
     for item in payload:
+        issue_date = parse_issue_date(item.get("first_data_at"))
+        quotes = item.get("quotes") or {}
+        usd_quote = quotes.get("USD") if isinstance(quotes, dict) else None
+        if not isinstance(usd_quote, dict) or not issuance_is_within_window(issue_date, market_as_of):
+            continue
         symbol = (item.get("symbol") or "").lower()
         name = (item.get("name") or "").lower()
         if symbol in EXCLUDED_CRYPTO_SYMBOLS or any(
             word in name for word in ("wrapped", "bridged", "staked")
         ):
             continue
-        price = number(item.get("current_price"))
-        market_cap = number(item.get("market_cap"))
-        volume = number(item.get("total_volume"))
+        price = number(usd_quote.get("price"))
+        market_cap = number(usd_quote.get("market_cap"))
+        volume = number(usd_quote.get("volume_24h"))
         if (
             not item.get("id")
             or price is None
@@ -306,15 +282,15 @@ def get_crypto_candidates(market_as_of=None):
                 "name": item.get("name"),
                 "symbol": (item.get("symbol") or "").upper(),
                 "price_usd": price,
-                "issue_date": recent_dates[item["id"]],
+                "issue_date": issue_date.isoformat(),
                 "target_gain_multiple": CRYPTO_TARGET_MULTIPLE,
                 "target_price_usd": round(price * CRYPTO_TARGET_MULTIPLE, 6),
                 "market_cap_usd": market_cap,
                 "volume_24h_usd": volume,
-                "change_24h_percent": number(item.get("price_change_percentage_24h")),
-                "change_7d_percent": number(item.get("price_change_percentage_7d_in_currency")),
-                "source": "CoinGecko",
-                "source_url": f"https://www.coingecko.com/en/coins/{quote(item['id'])}",
+                "change_24h_percent": number(usd_quote.get("percent_change_24h")),
+                "change_7d_percent": number(usd_quote.get("percent_change_7d")),
+                "source": "CoinPaprika",
+                "source_url": f"https://coinpaprika.com/coin/{quote(item['id'])}/",
             }
         )
     candidates.sort(key=lambda item: item["market_cap_usd"], reverse=True)
@@ -487,7 +463,7 @@ def main():
         "market_data_as_of": data_as_of,
         "data_sources": [
             {"name": "Nasdaq screener", "url": NASDAQ_URL},
-            {"name": "CoinGecko markets", "url": COINGECKO_URL},
+            {"name": "CoinPaprika tickers", "url": COINPAPRIKA_TICKERS_URL},
         ],
         **recommendations,
     }
