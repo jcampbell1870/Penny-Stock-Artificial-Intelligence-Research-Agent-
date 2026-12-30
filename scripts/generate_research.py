@@ -5,7 +5,7 @@ import json
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -20,6 +20,11 @@ COINGECKO_URL = (
     "?vs_currency=usd&order=market_cap_desc&per_page=250&page=1"
     "&sparkline=false&price_change_percentage=24h%2C7d"
 )
+COINGECKO_NEW_COINS_URL = "https://api.coingecko.com/api/v3/coins/list/new"
+NASDAQ_IPO_CALENDAR_URL = "https://api.nasdaq.com/api/ipo/calendar"
+RECENT_ISSUANCE_DAYS = 30
+PENNY_STOCK_TARGET_MULTIPLE = 100
+CRYPTO_TARGET_MULTIPLE = 1000
 EXCLUDED_CRYPTO_SYMBOLS = {
     "usdt", "usdc", "usde", "dai", "fdusd", "usdd", "tusd", "usdp",
     "busd", "frax", "pyusd", "usds", "susd", "ust", "ustc",
@@ -66,6 +71,78 @@ def number(value):
         return None
 
 
+def parse_issue_date(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+    except ValueError:
+        pass
+    for date_format in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%B %d, %Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(value, date_format).date()
+        except ValueError:
+            continue
+    return None
+
+
+def issuance_is_within_window(issue_date, market_as_of):
+    if issue_date is None:
+        return False
+    if market_as_of.tzinfo is not None:
+        market_date = market_as_of.date()
+    else:
+        market_date = market_as_of.date()
+    return market_date - timedelta(days=RECENT_ISSUANCE_DAYS) <= issue_date <= market_date
+
+
+def get_recent_ipo_symbols(market_as_of):
+    start = (market_as_of - timedelta(days=RECENT_ISSUANCE_DAYS)).strftime("%Y-%m-%d")
+    end = market_as_of.strftime("%Y-%m-%d")
+    url = f"{NASDAQ_IPO_CALENDAR_URL}?fromdate={start}&todate={end}"
+    payload = fetch_json(
+        url,
+        {
+            "User-Agent": "Mozilla/5.0 weekly-research",
+            "Origin": "https://www.nasdaq.com",
+            "Referer": "https://www.nasdaq.com/",
+        },
+    )
+    recent = {}
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return recent
+    rows = []
+    for key in ("priced", "recent", "rows", "upcoming"):
+        value = data.get(key)
+        if isinstance(value, list):
+            rows.extend(value)
+        elif isinstance(value, dict):
+            nested_rows = value.get("rows")
+            if isinstance(nested_rows, list):
+                rows.extend(nested_rows)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        symbol = row.get("symbol") or row.get("ticker")
+        if not isinstance(symbol, str):
+            continue
+        ticker = re.sub(r"[^A-Z0-9.-]", "", symbol.strip().upper())
+        if not ticker:
+            continue
+        issue_date = None
+        for key in ("pricedDate", "pricingDate", "ipoDate", "date", "pricedate"):
+            issue_date = parse_issue_date(row.get(key))
+            if issue_date is not None:
+                break
+        if issuance_is_within_window(issue_date, market_as_of):
+            recent[ticker] = issue_date.isoformat()
+    return recent
+
+
 def stock_rows(payload, exchange):
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict):
@@ -79,13 +156,16 @@ def stock_rows(payload, exchange):
     return rows
 
 
-def get_stock_candidates():
+def get_stock_candidates(market_as_of=None):
+    market_as_of = market_as_of or datetime.now(timezone.utc)
+    recent_ipo_symbols = get_recent_ipo_symbols(market_as_of)
     candidates = {}
     diagnostics = {
         "rows": 0,
         "rows_with_price": 0,
         "rows_with_positive_volume": 0,
         "rows_priced_at_or_below_5": 0,
+        "rows_with_recent_ipo_date": 0,
     }
     row_fields = set()
     for exchange in ("nasdaq", "nyse", "amex"):
@@ -120,11 +200,32 @@ def get_stock_candidates():
             ticker = re.sub(r"[^A-Z0-9.-]", "", symbol)
             if not ticker:
                 continue
+            issue_date = None
+            for key in (
+                "ipoDate",
+                "ipoDateStr",
+                "ipo_date",
+                "firstTradeDate",
+                "firstTradeDateStr",
+                "first_trading_date",
+                "pricingDate",
+            ):
+                issue_date = parse_issue_date(row.get(key))
+                if issue_date is not None:
+                    break
+            if issue_date is None and ticker in recent_ipo_symbols:
+                issue_date = parse_issue_date(recent_ipo_symbols[ticker])
+            if not issuance_is_within_window(issue_date, market_as_of):
+                continue
+            diagnostics["rows_with_recent_ipo_date"] += 1
             candidates[ticker] = {
                 "ticker": ticker,
                 "name": (row.get("name") or ticker).strip(),
                 "exchange": exchange.upper(),
                 "price_usd": round(price, 6),
+                "issue_date": issue_date.isoformat(),
+                "target_gain_multiple": PENNY_STOCK_TARGET_MULTIPLE,
+                "target_price_usd": round(price * PENNY_STOCK_TARGET_MULTIPLE, 6),
                 "volume_shares": int(volume) if volume is not None and volume >= 0 else None,
                 "approx_dollar_volume": round(price * volume, 2) if volume is not None and volume >= 0 else None,
                 "market_cap_usd": number(row.get("marketCap")),
@@ -140,19 +241,48 @@ def get_stock_candidates():
     )
     if len(ranked) < 10:
         raise RuntimeError(
-            f"Only {len(ranked)} penny stocks priced at $5 or less were available; need at least 10 "
+            f"Only {len(ranked)} penny stocks issued within {RECENT_ISSUANCE_DAYS} days and "
+            f"priced at $5 or less were available; need at least 10 "
             f"(Nasdaq rows={diagnostics['rows']}, priced={diagnostics['rows_with_price']}, "
             f"positive_volume={diagnostics['rows_with_positive_volume']}, "
             f"price_at_or_below_5={diagnostics['rows_priced_at_or_below_5']}, "
+            f"recent_ipo={diagnostics['rows_with_recent_ipo_date']}, "
             f"fields={','.join(sorted(row_fields))})"
         )
     return ranked[:100]
 
 
-def get_crypto_candidates():
-    payload = fetch_json(COINGECKO_URL)
+def get_crypto_candidates(market_as_of=None):
+    market_as_of = market_as_of or datetime.now(timezone.utc)
+    new_payload = fetch_json(COINGECKO_NEW_COINS_URL)
+    if not isinstance(new_payload, list):
+        raise RuntimeError("Unexpected CoinGecko new-coins response")
+
+    recent_ids = []
+    recent_dates = {}
+    for item in new_payload:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        issue_date = parse_issue_date(item.get("activated_at"))
+        if issuance_is_within_window(issue_date, market_as_of):
+            coin_id = item["id"]
+            recent_ids.append(coin_id)
+            recent_dates[coin_id] = issue_date.isoformat()
+    if not recent_ids:
+        raise RuntimeError(
+            f"No cryptocurrencies issued within {RECENT_ISSUANCE_DAYS} days were returned "
+            "by CoinGecko"
+        )
+
+    market_url = (
+        "https://api.coingecko.com/api/v3/coins/markets"
+        f"?vs_currency=usd&ids={quote(','.join(recent_ids), safe=',')}"
+        "&order=market_cap_desc&per_page=250&page=1"
+        "&sparkline=false&price_change_percentage=24h%2C7d"
+    )
+    payload = fetch_json(market_url)
     if not isinstance(payload, list):
-        raise RuntimeError("Unexpected CoinGecko response")
+        raise RuntimeError("Unexpected CoinGecko market response")
     candidates = []
     for item in payload:
         symbol = (item.get("symbol") or "").lower()
@@ -180,6 +310,9 @@ def get_crypto_candidates():
                 "name": item.get("name"),
                 "symbol": (item.get("symbol") or "").upper(),
                 "price_usd": price,
+                "issue_date": recent_dates[item["id"]],
+                "target_gain_multiple": CRYPTO_TARGET_MULTIPLE,
+                "target_price_usd": round(price * CRYPTO_TARGET_MULTIPLE, 6),
                 "market_cap_usd": market_cap,
                 "volume_24h_usd": volume,
                 "change_24h_percent": number(item.get("price_change_percentage_24h")),
@@ -221,7 +354,8 @@ def build_rule_based_rankings(stocks, crypto):
         if dollar_volume is None and market_cap is not None:
             thesis = (
                 "The rule-based screen orders this candidate by its reported "
-                f"market capitalization of ${market_cap:,.0f} among stocks priced at $5 or less."
+                f"market capitalization of ${market_cap:,.0f} among stocks issued within "
+                f"{RECENT_ISSUANCE_DAYS} days and priced at $5 or less."
             )
         elif dollar_volume is not None:
             thesis = (
@@ -230,12 +364,13 @@ def build_rule_based_rankings(stocks, crypto):
             )
         else:
             thesis = (
-                "This candidate met the Nasdaq price screen, but the source did not provide volume "
-                "or market capitalization for further comparison."
+                "This candidate met the recent-IPO and Nasdaq price screens, but the source did not "
+                "provide volume or market capitalization for further comparison."
             )
         risks = [
             "Penny-stock prices can be highly volatile and may lose most or all of their value.",
             "This screen does not evaluate news, filings, or full financial statements.",
+            "A 100x target price is an aspirational target multiple, not a forecast or guarantee.",
         ]
         if stock.get("volume_shares") is None or dollar_volume is None:
             risks.append(
@@ -253,12 +388,14 @@ def build_rule_based_rankings(stocks, crypto):
                 "thesis": (
                     f"This rule-based ranking prioritizes reported market capitalization "
                     f"(${coin['market_cap_usd']:,.0f}), using reported 24-hour volume "
-                    f"(${coin['volume_24h_usd']:,.0f}) as a tie-breaker."
+                    f"(${coin['volume_24h_usd']:,.0f}) as a tie-breaker. The candidate was "
+                    f"issued within {RECENT_ISSUANCE_DAYS} days."
                 ),
                 "risks": [
                     "Crypto assets are highly volatile and may lose most or all of their value.",
                     "Market capitalization and 24-hour volume do not capture protocol, custody, "
                     "regulatory, or concentration risks.",
+                    "A 1000x target price is an aspirational target multiple, not a forecast or guarantee.",
                 ],
             }
         )
@@ -315,6 +452,18 @@ def validate_rankings(raw, stocks, crypto):
                 for risk in risks
             ):
                 risks = risks[:3] + [liquidity_risk]
+            if "target_gain_multiple" not in candidate:
+                candidate = {
+                    **candidate,
+                    "target_gain_multiple": (
+                        PENNY_STOCK_TARGET_MULTIPLE if key == "ticker" else CRYPTO_TARGET_MULTIPLE
+                    ),
+                    "target_price_usd": round(
+                        (candidate.get("price_usd") or 0)
+                        * (PENNY_STOCK_TARGET_MULTIPLE if key == "ticker" else CRYPTO_TARGET_MULTIPLE),
+                        6,
+                    ),
+                }
             seen.add(identifier)
             results.append(
                 {

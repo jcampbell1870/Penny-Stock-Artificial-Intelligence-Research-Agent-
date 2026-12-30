@@ -32,7 +32,7 @@
   <header>
     <p class="badge">UPDATED WEEKLY · MONDAYS 7 P.M. EST</p>
     <h1>Market Research Watchlist</h1>
-    <p class="muted">Rule-based candidates selected from public market data. These are research leads, not personalized trade instructions.</p>
+    <p class="muted">Brand-new candidates issued within the prior 30 days, selected from public market data. These are research leads, not personalized trade instructions.</p>
     <p id="updated" class="meta">Loading the latest published report…</p>
     <div class="notice"><strong>High risk:</strong> Penny stocks and crypto can lose most or all of their value. This educational research is not financial advice, a guarantee, or a recommendation tailored to you. Verify all data and consider your own circumstances and a licensed adviser.</div>
   </header>
@@ -78,6 +78,9 @@
         const metrics = document.createElement("div");
         metrics.className = "metrics";
         addText(metrics, "span", `Price ${formatUsd(item.price_usd)}`);
+        if (item.issue_date) addText(metrics, "span", `Issued ${item.issue_date}`);
+        if (item.target_gain_multiple != null) addText(metrics, "span", `Target ${item.target_gain_multiple.toLocaleString("en-US")}x`);
+        if (item.target_price_usd != null) addText(metrics, "span", `Target price ${formatUsd(item.target_price_usd)}`);
         if (item.market_cap_usd != null) addText(metrics, "span", `Market cap ${formatCompact(item.market_cap_usd)}`);
         if (item.daily_change_percent != null) addText(metrics, "span", `Daily ${formatPercent(item.daily_change_percent)}`);
         if (item.change_24h_percent != null) addText(metrics, "span", `24h ${formatPercent(item.change_24h_percent)}`);

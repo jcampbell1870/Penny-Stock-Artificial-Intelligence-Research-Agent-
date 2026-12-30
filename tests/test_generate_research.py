@@ -31,6 +31,9 @@ class ValidateRankingsTests(unittest.TestCase):
         self.assertEqual(len(result["penny_stocks"]), 10)
         self.assertEqual(len(result["cryptocurrencies"]), 10)
         self.assertEqual(result["penny_stocks"][0]["price_usd"], 1.25)
+        self.assertEqual(result["penny_stocks"][0]["target_gain_multiple"], 100)
+        self.assertEqual(result["penny_stocks"][0]["target_price_usd"], 125)
+        self.assertEqual(result["cryptocurrencies"][0]["target_gain_multiple"], 1000)
         self.assertEqual(result["cryptocurrencies"][0]["label"], "Buy candidate")
 
     def test_rejects_short_or_unknown_lists(self):
@@ -73,40 +76,48 @@ class ValidateRankingsTests(unittest.TestCase):
 class StockCandidateTests(unittest.TestCase):
     def test_accepts_missing_volume_from_both_nasdaq_response_shapes(self):
         rows = [
-            {"symbol": f"STK{i}", "name": f"Stock {i}", "lastsale": "$1.25"}
+            {"symbol": f"STK{i}", "name": f"Stock {i}", "lastsale": "$1.25", "ipoDate": "2026-12-20"}
             for i in range(9)
         ]
         rows.extend(
             [
-                {"symbol": "STK9", "name": "Stock 9", "lastsale": "$1.25", "volume": "1,000"},
-                {"symbol": "ZERO", "lastsale": "$1.00", "volume": "0"},
-                {"symbol": "OVER", "lastsale": "$5.01", "volume": "1,000,000"},
+                {"symbol": "STK9", "name": "Stock 9", "lastsale": "$1.25", "volume": "1,000", "ipoDate": "2026-12-20"},
+                {"symbol": "ZERO", "lastsale": "$1.00", "volume": "0", "ipoDate": "2026-12-20"},
+                {"symbol": "OVER", "lastsale": "$5.01", "volume": "1,000,000", "ipoDate": "2026-12-20"},
             ]
         )
         payloads = [
+            {"data": {"rows": []}},
             {"data": {"table": {"rows": rows}}},
             {"data": {"rows": []}},
             {"data": {"rows": []}},
         ]
 
         with patch.object(research, "fetch_json", side_effect=payloads):
-            candidates = research.get_stock_candidates()
+            candidates = research.get_stock_candidates(
+                research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+            )
 
         self.assertEqual(len(candidates), 11)
         self.assertEqual(sum(item["volume_shares"] is None for item in candidates), 9)
         self.assertEqual(sum(item["approx_dollar_volume"] == 1_250 for item in candidates), 1)
         self.assertEqual(sum(item["volume_shares"] == 0 for item in candidates), 1)
+        self.assertTrue(all(item["issue_date"] == "2026-12-20" for item in candidates))
+        self.assertTrue(all(item["target_gain_multiple"] == 100 for item in candidates))
 
     def test_fails_if_fewer_than_ten_valid_penny_stocks_are_available(self):
-        payloads = [{"data": {"rows": []}}] * 3
+        payloads = [{"data": {"rows": []}}] * 4
 
         with patch.object(research, "fetch_json", side_effect=payloads):
             with self.assertRaisesRegex(RuntimeError, "need at least 10"):
-                research.get_stock_candidates()
+                research.get_stock_candidates(
+                    research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+                )
 
 
 class CryptoCandidateTests(unittest.TestCase):
     def test_accepts_ten_coins_with_positive_volume_below_old_cutoff(self):
+        new_coins = []
         coins = [
             {
                 "id": f"coin-{i}",
@@ -116,6 +127,10 @@ class CryptoCandidateTests(unittest.TestCase):
                 "market_cap": 1_000_000,
                 "total_volume": 10_000,
             }
+            for i in range(10)
+        ]
+        new_coins = [
+            {"id": f"coin-{i}", "symbol": f"c{i}", "name": f"Coin {i}", "activated_at": "2026-12-20T00:00:00Z"}
             for i in range(10)
         ]
         coins.extend(
@@ -139,11 +154,25 @@ class CryptoCandidateTests(unittest.TestCase):
             ]
         )
 
-        with patch.object(research, "fetch_json", return_value=coins):
-            candidates = research.get_crypto_candidates()
+        with patch.object(research, "fetch_json", side_effect=[new_coins, coins]):
+            candidates = research.get_crypto_candidates(
+                research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+            )
 
         self.assertEqual(len(candidates), 10)
         self.assertTrue(all(item["volume_24h_usd"] == 10_000 for item in candidates))
+        self.assertTrue(all(item["target_gain_multiple"] == 1000 for item in candidates))
+
+    def test_rejects_coin_activated_outside_30_day_window(self):
+        new_coins = [
+            {"id": "old-coin", "symbol": "old", "name": "Old Coin", "activated_at": "2026-11-01T00:00:00Z"}
+        ]
+
+        with patch.object(research, "fetch_json", return_value=new_coins):
+            with self.assertRaisesRegex(RuntimeError, "No cryptocurrencies issued within 30 days"):
+                research.get_crypto_candidates(
+                    research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+                )
 
 
 class RuleBasedRankingTests(unittest.TestCase):
