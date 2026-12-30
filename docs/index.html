@@ -64,7 +64,11 @@
     }
     function render(items, target, type) {
       const container = document.getElementById(target);
-      if (!Array.isArray(items) || items.length !== 10) throw new Error(`The report does not contain 10 ${type}.`);
+      if (!Array.isArray(items)) throw new Error(`The report does not contain a valid ${type} list.`);
+      if (items.length === 0) {
+        addText(container, "p", `No qualifying ${type} were found within the 30-day issuance window.`);
+        return;
+      }
       for (const item of items) {
         const card = document.createElement("article");
         const top = document.createElement("div");
@@ -110,6 +114,10 @@
       .then(report => {
         render(report.penny_stocks, "stocks", "penny stocks");
         render(report.cryptocurrencies, "crypto", "cryptocurrencies");
+        document.getElementById("stocks-heading").textContent =
+          `${report.penny_stocks.length} new penny-stock candidates`;
+        document.getElementById("crypto-heading").textContent =
+          `${report.cryptocurrencies.length} new cryptocurrency candidates`;
         const generated = new Date(report.generated_at);
         const marketData = new Date(report.market_data_as_of);
         if (Number.isNaN(generated.getTime())) throw new Error("The report timestamp is invalid.");

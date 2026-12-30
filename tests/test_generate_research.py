@@ -72,6 +72,19 @@ class ValidateRankingsTests(unittest.TestCase):
 
         self.assertIn("Low observed 24-hour trading volume", result["cryptocurrencies"][0]["risks"][-1])
 
+    def test_builds_results_when_fewer_than_ten_candidates_qualify(self):
+        crypto = [{"id": "coin-0", "market_cap_usd": 1_000, "volume_24h_usd": 100}]
+        result = research.build_rule_based_rankings(self.stocks[:2], crypto)
+
+        self.assertEqual(len(result["penny_stocks"]), 2)
+        self.assertEqual(len(result["cryptocurrencies"]), 1)
+
+    def test_builds_empty_lists_when_no_candidates_qualify(self):
+        result = research.build_rule_based_rankings([], [])
+
+        self.assertEqual(result["penny_stocks"], [])
+        self.assertEqual(result["cryptocurrencies"], [])
+
 
 class StockCandidateTests(unittest.TestCase):
     def test_accepts_missing_volume_from_both_nasdaq_response_shapes(self):
@@ -86,8 +99,13 @@ class StockCandidateTests(unittest.TestCase):
                 {"symbol": "OVER", "lastsale": "$5.01", "volume": "1,000,000", "ipoDate": "2026-12-20"},
             ]
         )
+        ipo_rows = [
+            {"proposedTickerSymbol": f"STK{i}", "pricedDate": "12/20/2026"}
+            for i in range(10)
+        ]
         payloads = [
-            {"data": {"rows": []}},
+            {"data": {"priced": ipo_rows}},
+            {"data": {"priced": []}},
             {"data": {"table": {"rows": rows}}},
             {"data": {"rows": []}},
             {"data": {"rows": []}},
@@ -98,21 +116,21 @@ class StockCandidateTests(unittest.TestCase):
                 research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
             )
 
-        self.assertEqual(len(candidates), 11)
+        self.assertEqual(len(candidates), 10)
         self.assertEqual(sum(item["volume_shares"] is None for item in candidates), 9)
         self.assertEqual(sum(item["approx_dollar_volume"] == 1_250 for item in candidates), 1)
-        self.assertEqual(sum(item["volume_shares"] == 0 for item in candidates), 1)
         self.assertTrue(all(item["issue_date"] == "2026-12-20" for item in candidates))
         self.assertTrue(all(item["target_gain_multiple"] == 100 for item in candidates))
 
-    def test_fails_if_fewer_than_ten_valid_penny_stocks_are_available(self):
-        payloads = [{"data": {"rows": []}}] * 4
+    def test_returns_empty_list_if_no_recent_penny_stocks_qualify(self):
+        payloads = [{"data": {"priced": []}}] * 2 + [{"data": {"rows": []}}] * 3
 
         with patch.object(research, "fetch_json", side_effect=payloads):
-            with self.assertRaisesRegex(RuntimeError, "need at least 10"):
-                research.get_stock_candidates(
-                    research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
-                )
+            candidates = research.get_stock_candidates(
+                research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+            )
+
+        self.assertEqual(candidates, [])
 
 
 class CryptoCandidateTests(unittest.TestCase):
@@ -169,10 +187,11 @@ class CryptoCandidateTests(unittest.TestCase):
         ]
 
         with patch.object(research, "fetch_json", return_value=new_coins):
-            with self.assertRaisesRegex(RuntimeError, "No cryptocurrencies issued within 30 days"):
-                research.get_crypto_candidates(
-                    research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
-                )
+            candidates = research.get_crypto_candidates(
+                research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+            )
+
+        self.assertEqual(candidates, [])
 
 
 class RuleBasedRankingTests(unittest.TestCase):

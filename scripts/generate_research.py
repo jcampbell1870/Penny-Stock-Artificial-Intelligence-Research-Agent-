@@ -100,46 +100,54 @@ def issuance_is_within_window(issue_date, market_as_of):
 
 
 def get_recent_ipo_symbols(market_as_of):
-    start = (market_as_of - timedelta(days=RECENT_ISSUANCE_DAYS)).strftime("%Y-%m-%d")
-    end = market_as_of.strftime("%Y-%m-%d")
-    url = f"{NASDAQ_IPO_CALENDAR_URL}?fromdate={start}&todate={end}"
-    payload = fetch_json(
-        url,
-        {
-            "User-Agent": "Mozilla/5.0 weekly-research",
-            "Origin": "https://www.nasdaq.com",
-            "Referer": "https://www.nasdaq.com/",
-        },
-    )
     recent = {}
-    data = payload.get("data") if isinstance(payload, dict) else None
-    if not isinstance(data, dict):
-        return recent
-    rows = []
-    for key in ("priced", "recent", "rows", "upcoming"):
-        value = data.get(key)
-        if isinstance(value, list):
-            rows.extend(value)
-        elif isinstance(value, dict):
-            nested_rows = value.get("rows")
-            if isinstance(nested_rows, list):
-                rows.extend(nested_rows)
-    for row in rows:
-        if not isinstance(row, dict):
+    month_dates = [market_as_of]
+    previous_month = market_as_of.replace(day=1) - timedelta(days=1)
+    if previous_month.month != market_as_of.month:
+        month_dates.append(previous_month)
+    for month_date in month_dates:
+        url = f"{NASDAQ_IPO_CALENDAR_URL}?date={month_date:%Y-%m}"
+        payload = fetch_json(
+            url,
+            {
+                "User-Agent": "Mozilla/5.0 weekly-research",
+                "Origin": "https://www.nasdaq.com",
+                "Referer": "https://www.nasdaq.com/",
+            },
+        )
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
             continue
-        symbol = row.get("symbol") or row.get("ticker")
-        if not isinstance(symbol, str):
-            continue
-        ticker = re.sub(r"[^A-Z0-9.-]", "", symbol.strip().upper())
-        if not ticker:
-            continue
-        issue_date = None
-        for key in ("pricedDate", "pricingDate", "ipoDate", "date", "pricedate"):
-            issue_date = parse_issue_date(row.get(key))
-            if issue_date is not None:
-                break
-        if issuance_is_within_window(issue_date, market_as_of):
-            recent[ticker] = issue_date.isoformat()
+        rows = []
+        for key in ("priced", "recent", "rows", "upcoming"):
+            value = data.get(key)
+            if isinstance(value, list):
+                rows.extend(value)
+            elif isinstance(value, dict):
+                nested_rows = value.get("rows")
+                if isinstance(nested_rows, list):
+                    rows.extend(nested_rows)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            symbol = (
+                row.get("symbol")
+                or row.get("ticker")
+                or row.get("proposedTickerSymbol")
+                or row.get("proposed_ticker_symbol")
+            )
+            if not isinstance(symbol, str):
+                continue
+            ticker = re.sub(r"[^A-Z0-9.-]", "", symbol.strip().upper())
+            if not ticker:
+                continue
+            issue_date = None
+            for key in ("pricedDate", "pricingDate", "ipoDate", "date", "pricedate"):
+                issue_date = parse_issue_date(row.get(key))
+                if issue_date is not None:
+                    break
+            if issuance_is_within_window(issue_date, market_as_of):
+                recent[ticker] = issue_date.isoformat()
     return recent
 
 
@@ -239,17 +247,7 @@ def get_stock_candidates(market_as_of=None):
         key=lambda item: (item["approx_dollar_volume"] or 0, item["market_cap_usd"] or 0),
         reverse=True,
     )
-    if len(ranked) < 10:
-        raise RuntimeError(
-            f"Only {len(ranked)} penny stocks issued within {RECENT_ISSUANCE_DAYS} days and "
-            f"priced at $5 or less were available; need at least 10 "
-            f"(Nasdaq rows={diagnostics['rows']}, priced={diagnostics['rows_with_price']}, "
-            f"positive_volume={diagnostics['rows_with_positive_volume']}, "
-            f"price_at_or_below_5={diagnostics['rows_priced_at_or_below_5']}, "
-            f"recent_ipo={diagnostics['rows_with_recent_ipo_date']}, "
-            f"fields={','.join(sorted(row_fields))})"
-        )
-    return ranked[:100]
+    return ranked[:10]
 
 
 def get_crypto_candidates(market_as_of=None):
@@ -268,11 +266,9 @@ def get_crypto_candidates(market_as_of=None):
             coin_id = item["id"]
             recent_ids.append(coin_id)
             recent_dates[coin_id] = issue_date.isoformat()
+    recent_ids = recent_ids[:250]
     if not recent_ids:
-        raise RuntimeError(
-            f"No cryptocurrencies issued within {RECENT_ISSUANCE_DAYS} days were returned "
-            "by CoinGecko"
-        )
+        return []
 
     market_url = (
         "https://api.coingecko.com/api/v3/coins/markets"
@@ -322,11 +318,7 @@ def get_crypto_candidates(market_as_of=None):
             }
         )
     candidates.sort(key=lambda item: item["market_cap_usd"], reverse=True)
-    if len(candidates) < 10:
-        raise RuntimeError(
-            f"Only {len(candidates)} cryptocurrencies had reported positive volume; need at least 10"
-        )
-    return candidates[:150]
+    return candidates[:10]
 
 
 def build_rule_based_rankings(stocks, crypto):
@@ -407,8 +399,9 @@ def validate_rankings(raw, stocks, crypto):
     crypto_by_id = {item["id"]: item for item in crypto}
 
     def merge(items, candidates, key, label):
-        if not isinstance(items, list) or len(items) != 10:
-            raise RuntimeError(f"AI response must contain exactly 10 {label}")
+        expected_count = min(10, len(candidates))
+        if not isinstance(items, list) or len(items) != expected_count:
+            raise RuntimeError(f"Research result must contain exactly {expected_count} {label}")
         results = []
         seen = set()
         for rank, item in enumerate(items, start=1):
