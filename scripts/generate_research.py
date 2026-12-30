@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build an evidence-linked weekly research watchlist from public market data."""
 
+import calendar
 import json
 import re
 import sys
@@ -18,6 +19,7 @@ NASDAQ_URL = "https://api.nasdaq.com/api/screener/stocks"
 COINPAPRIKA_TICKERS_URL = "https://api.coinpaprika.com/v1/tickers?quotes=USD&limit=2000"
 NASDAQ_IPO_CALENDAR_URL = "https://api.nasdaq.com/api/ipo/calendar"
 RECENT_ISSUANCE_DAYS = 30
+PENNY_STOCK_RECENT_ISSUANCE_MONTHS = 6
 PENNY_STOCK_TARGET_MULTIPLE = 10
 CRYPTO_TARGET_MULTIPLE = 1000
 EXCLUDED_CRYPTO_SYMBOLS = {
@@ -87,19 +89,32 @@ def parse_issue_date(value):
 def issuance_is_within_window(issue_date, market_as_of):
     if issue_date is None:
         return False
-    if market_as_of.tzinfo is not None:
-        market_date = market_as_of.date()
-    else:
-        market_date = market_as_of.date()
+    market_date = market_as_of.date()
     return market_date - timedelta(days=RECENT_ISSUANCE_DAYS) <= issue_date <= market_date
+
+
+def subtract_calendar_months(value, months):
+    month_index = value.year * 12 + value.month - 1 - months
+    year, month_index = divmod(month_index, 12)
+    month = month_index + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return value.replace(year=year, month=month, day=day)
+
+
+def stock_issuance_is_within_window(issue_date, market_as_of):
+    if issue_date is None:
+        return False
+    market_date = market_as_of.date()
+    cutoff_date = subtract_calendar_months(market_date, PENNY_STOCK_RECENT_ISSUANCE_MONTHS)
+    return cutoff_date <= issue_date <= market_date
 
 
 def get_recent_ipo_symbols(market_as_of):
     recent = {}
-    month_dates = [market_as_of]
-    previous_month = market_as_of.replace(day=1) - timedelta(days=1)
-    if previous_month.month != market_as_of.month:
-        month_dates.append(previous_month)
+    month_dates = [
+        subtract_calendar_months(market_as_of.replace(day=1), offset)
+        for offset in range(PENNY_STOCK_RECENT_ISSUANCE_MONTHS + 1)
+    ]
     for month_date in month_dates:
         url = f"{NASDAQ_IPO_CALENDAR_URL}?date={month_date:%Y-%m}"
         payload = fetch_json(
@@ -141,7 +156,7 @@ def get_recent_ipo_symbols(market_as_of):
                 issue_date = parse_issue_date(row.get(key))
                 if issue_date is not None:
                     break
-            if issuance_is_within_window(issue_date, market_as_of):
+            if stock_issuance_is_within_window(issue_date, market_as_of):
                 recent[ticker] = issue_date.isoformat()
     return recent
 
@@ -218,7 +233,7 @@ def get_stock_candidates(market_as_of=None):
                     break
             if issue_date is None and ticker in recent_ipo_symbols:
                 issue_date = parse_issue_date(recent_ipo_symbols[ticker])
-            if not issuance_is_within_window(issue_date, market_as_of):
+            if not stock_issuance_is_within_window(issue_date, market_as_of):
                 continue
             diagnostics["rows_with_recent_ipo_date"] += 1
             candidates[ticker] = {
@@ -323,7 +338,7 @@ def build_rule_based_rankings(stocks, crypto):
             thesis = (
                 "The rule-based screen orders this candidate by its reported "
                 f"market capitalization of ${market_cap:,.0f} among stocks issued within "
-                f"{RECENT_ISSUANCE_DAYS} days and priced at $5 or less."
+                f"{PENNY_STOCK_RECENT_ISSUANCE_MONTHS} months and priced at $5 or less."
             )
         elif dollar_volume is not None:
             thesis = (

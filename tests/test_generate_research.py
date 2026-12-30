@@ -105,7 +105,7 @@ class StockCandidateTests(unittest.TestCase):
         ]
         payloads = [
             {"data": {"priced": ipo_rows}},
-            {"data": {"priced": []}},
+            *[{"data": {"priced": []}} for _ in range(6)],
             {"data": {"table": {"rows": rows}}},
             {"data": {"rows": []}},
             {"data": {"rows": []}},
@@ -122,8 +122,45 @@ class StockCandidateTests(unittest.TestCase):
         self.assertTrue(all(item["issue_date"] == "2026-12-20" for item in candidates))
         self.assertTrue(all(item["target_gain_multiple"] == 10 for item in candidates))
 
+    def test_accepts_stocks_at_six_calendar_months_and_reads_the_full_ipo_window(self):
+        market_as_of = research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+        ipo_row = {"proposedTickerSymbol": "SIXMO", "pricedDate": "06/30/2026"}
+        months = ("2026-12", "2026-11", "2026-10", "2026-09", "2026-08", "2026-07", "2026-06")
+        payloads = [
+            {"data": {"priced": [ipo_row] if month == "2026-06" else []}}
+            for month in months
+        ] + [
+            {"data": {"rows": [{"symbol": "SIXMO", "lastsale": "$1.25"}]}},
+            {"data": {"rows": []}},
+            {"data": {"rows": []}},
+        ]
+
+        with patch.object(research, "fetch_json", side_effect=payloads) as fetch_json:
+            candidates = research.get_stock_candidates(market_as_of)
+
+        self.assertEqual([item["ticker"] for item in candidates], ["SIXMO"])
+        self.assertEqual(candidates[0]["issue_date"], "2026-06-30")
+        self.assertEqual(
+            [call.args[0].split("date=")[-1] for call in fetch_json.call_args_list[:7]],
+            list(months),
+        )
+
+    def test_excludes_stocks_older_than_six_months(self):
+        market_as_of = research.datetime(2026, 12, 30, tzinfo=research.timezone.utc)
+
+        self.assertTrue(
+            research.stock_issuance_is_within_window(
+                research.datetime(2026, 6, 30).date(), market_as_of
+            )
+        )
+        self.assertFalse(
+            research.stock_issuance_is_within_window(
+                research.datetime(2026, 6, 29).date(), market_as_of
+            )
+        )
+
     def test_returns_empty_list_if_no_recent_penny_stocks_qualify(self):
-        payloads = [{"data": {"priced": []}}] * 2 + [{"data": {"rows": []}}] * 3
+        payloads = [{"data": {"priced": []}}] * 7 + [{"data": {"rows": []}}] * 3
 
         with patch.object(research, "fetch_json", side_effect=payloads):
             candidates = research.get_stock_candidates(

@@ -32,7 +32,7 @@
   <header>
     <p class="badge">UPDATED WEEKLY · MONDAYS 7 P.M. EST</p>
     <h1>Market Research Watchlist</h1>
-    <p class="muted">New candidates first observed/listed by market-data providers within the prior 30 days. This is not a guarantee of legal issuance or on-chain creation; these are research leads, not personalized trade instructions.</p>
+    <p class="muted">Penny stocks must have a provider-reported first trade within six months; cryptocurrency candidates must be first observed within 30 days. These dates are not a guarantee of legal issuance or on-chain creation; these are research leads, not personalized trade instructions.</p>
     <p id="updated" class="meta">Loading the latest published report…</p>
     <div class="notice"><strong>High risk:</strong> Penny stocks and crypto can lose most or all of their value. This educational research is not financial advice, a guarantee, or a recommendation tailored to you. Verify all data and consider your own circumstances and a licensed adviser.</div>
   </header>
@@ -66,7 +66,8 @@
       const container = document.getElementById(target);
       if (!Array.isArray(items)) throw new Error(`The report does not contain a valid ${type} list.`);
       if (items.length === 0) {
-        addText(container, "p", `No qualifying ${type} were found within the 30-day issuance window.`);
+        const issuanceWindow = type === "penny stocks" ? "six-month" : "30-day";
+        addText(container, "p", `No qualifying ${type} were found within the ${issuanceWindow} issuance window.`);
         return;
       }
       for (const item of items) {
